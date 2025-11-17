@@ -17,6 +17,8 @@ export interface Note {
   content: string
   created_at: string
   updated_at: string
+  is_deleted: boolean
+  sort_order: number
 }
 
 export interface NoteCreate {
@@ -36,9 +38,18 @@ class NotesAPI {
     this.baseUrl = getBackendUrl()
   }
 
-  async getNotes(): Promise<Note[]> {
-    const response = await fetch(`${this.baseUrl}/notes`)
+  async getNotes(search?: string): Promise<Note[]> {
+    const url = search 
+      ? `${this.baseUrl}/notes?search=${encodeURIComponent(search)}`
+      : `${this.baseUrl}/notes`
+    const response = await fetch(url)
     if (!response.ok) throw new Error('Failed to fetch notes')
+    return response.json()
+  }
+
+  async getTrash(): Promise<Note[]> {
+    const response = await fetch(`${this.baseUrl}/notes/trash`)
+    if (!response.ok) throw new Error('Failed to fetch trash')
     return response.json()
   }
 
@@ -68,11 +79,31 @@ class NotesAPI {
     return response.json()
   }
 
-  async deleteNote(id: number): Promise<void> {
-    const response = await fetch(`${this.baseUrl}/notes/${id}`, {
+  async deleteNote(id: number, permanent: boolean = false): Promise<void> {
+    const url = permanent 
+      ? `${this.baseUrl}/notes/${id}?permanent=true`
+      : `${this.baseUrl}/notes/${id}`
+    const response = await fetch(url, {
       method: 'DELETE',
     })
     if (!response.ok) throw new Error('Failed to delete note')
+  }
+
+  async restoreNote(id: number): Promise<Note> {
+    const response = await fetch(`${this.baseUrl}/notes/${id}/restore`, {
+      method: 'POST',
+    })
+    if (!response.ok) throw new Error('Failed to restore note')
+    return response.json()
+  }
+
+  async reorderNotes(noteOrders: Array<{id: number, order: number}>): Promise<void> {
+    const response = await fetch(`${this.baseUrl}/notes/reorder`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(noteOrders),
+    })
+    if (!response.ok) throw new Error('Failed to reorder notes')
   }
 }
 

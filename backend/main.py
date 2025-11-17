@@ -1,6 +1,6 @@
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import create_engine, Column, Integer, String, Text, DateTime
+from sqlalchemy import create_engine, Column, Integer, String, Text, DateTime, Boolean
 from sqlalchemy.orm import declarative_base, sessionmaker
 from pydantic import BaseModel
 from datetime import datetime
@@ -23,6 +23,8 @@ class NoteDB(Base):
     content = Column(Text, nullable=False, default="")
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    is_deleted = Column(Boolean, default=False)
+    sort_order = Column(Integer, default=0)
 
 class NoteCreate(BaseModel):
     title: str
@@ -38,6 +40,8 @@ class NoteResponse(BaseModel):
     content: str
     created_at: datetime
     updated_at: datetime
+    is_deleted: bool
+    sort_order: int
     
     class Config:
         from_attributes = True
@@ -64,11 +68,27 @@ Base.metadata.create_all(bind=engine)
 def read_root():
     return {"message": "Notes API is running"}
 
-@app.get("/notes", response_model=List[NoteResponse])
-def get_notes():
+@app.get("/notes/trash", response_model=List[NoteResponse])
+def get_trash():
     db = SessionLocal()
     try:
-        notes = db.query(NoteDB).order_by(NoteDB.updated_at.desc()).all()
+        notes = db.query(NoteDB).filter(NoteDB.is_deleted == True).order_by(NoteDB.updated_at.desc()).all()
+        return notes
+    finally:
+        db.close()
+
+@app.get("/notes", response_model=List[NoteResponse])
+def get_notes(include_deleted: bool = False, search: Optional[str] = None):
+    db = SessionLocal()
+    try:
+        query = db.query(NoteDB)
+        if not include_deleted:
+            query = query.filter(NoteDB.is_deleted == False)
+        if search:
+            query = query.filter(
+                (NoteDB.title.contains(search)) | (NoteDB.content.contains(search))
+            )
+        notes = query.order_by(NoteDB.sort_order.desc(), NoteDB.updated_at.desc()).all()
         return notes
     finally:
         db.close()
@@ -109,7 +129,7 @@ def update_note(note_id: int, note: NoteUpdate):
         if note.content is not None:
             db_note.content = note.content
         
-        db_note.updated_at = datetime.utcnow()
+        db_note.updated_at = datetime.now(datetime.UTC) if hasattr(datetime, 'UTC') else datetime.utcnow()
         db.commit()
         db.refresh(db_note)
         return db_note
@@ -117,16 +137,50 @@ def update_note(note_id: int, note: NoteUpdate):
         db.close()
 
 @app.delete("/notes/{note_id}", status_code=204)
-def delete_note(note_id: int):
+def delete_note(note_id: int, permanent: bool = False):
     db = SessionLocal()
     try:
         db_note = db.query(NoteDB).filter(NoteDB.id == note_id).first()
         if not db_note:
             raise HTTPException(status_code=404, detail="Note not found")
         
-        db.delete(db_note)
+        if permanent:
+            db.delete(db_note)
+        else:
+            db_note.is_deleted = True
+            db_note.updated_at = datetime.now(datetime.UTC) if hasattr(datetime, 'UTC') else datetime.utcnow()
+        
         db.commit()
         return None
+    finally:
+        db.close()
+
+@app.post("/notes/{note_id}/restore", response_model=NoteResponse)
+def restore_note(note_id: int):
+    db = SessionLocal()
+    try:
+        db_note = db.query(NoteDB).filter(NoteDB.id == note_id).first()
+        if not db_note:
+            raise HTTPException(status_code=404, detail="Note not found")
+        
+        db_note.is_deleted = False
+        db_note.updated_at = datetime.now(datetime.UTC) if hasattr(datetime, 'UTC') else datetime.utcnow()
+        db.commit()
+        db.refresh(db_note)
+        return db_note
+    finally:
+        db.close()
+
+@app.post("/notes/reorder")
+def reorder_notes(note_orders: List[dict]):
+    db = SessionLocal()
+    try:
+        for item in note_orders:
+            db_note = db.query(NoteDB).filter(NoteDB.id == item["id"]).first()
+            if db_note:
+                db_note.sort_order = item["order"]
+        db.commit()
+        return {"message": "Notes reordered successfully"}
     finally:
         db.close()
 
