@@ -13,3 +13,5 @@ venv/
 .idea/
 npm-cache/
 .npm/
+npm-cache/
+.npm/
