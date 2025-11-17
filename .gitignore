@@ -11,3 +11,5 @@ venv/
 .env
 .vscode/
 .idea/
+npm-cache/
+.npm/
