@@ -1,0 +1,35 @@
+{
+  "name": "note-designer",
+  "version": "0.1.0",
+  "description": "Desktop note-taking app with customizable themes (Electron + Python + React)",
+  "main": "electron/main.js",
+  "type": "commonjs",
+  "scripts": {
+    "setup": "node scripts/setup.js",
+    "start": "concurrently -k \"npm:start:python\" \"npm:start:frontend\" \"npm:start:electron\"",
+    "start:python": "node scripts/run-python.js",
+    "start:frontend": "npm --prefix frontend run dev",
+    "start:electron": "wait-on tcp:5173 tcp:5174 && cross-env ELECTRON_RENDERER_URL=http://localhost:5173 NOTE_BACKEND_PORT=5174 electron electron/main.js",
+    "dev": "concurrently -k \"npm:dev:python\" \"npm:dev:frontend\" \"npm:dev:electron\"",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "dev:python": "node scripts/run-python.js",
+    "dev:electron": "wait-on tcp:5173 tcp:5174 && cross-env ELECTRON_RENDERER_URL=http://localhost:5173 NOTE_BACKEND_PORT=5174 electron electron/main.js",
+    "build": "npm --prefix frontend run build"
+  },
+  "keywords": [
+    "electron",
+    "notes",
+    "fastapi",
+    "sqlite"
+  ],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "concurrently": "^9.1.0"
+  },
+  "devDependencies": {
+    "cross-env": "^7.0.3",
+    "electron": "^33.2.0",
+    "wait-on": "^8.0.2"
+  }
+}
