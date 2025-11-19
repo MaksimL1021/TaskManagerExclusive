@@ -1,13 +1,12 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import './App.css'
 import { api } from './api'
-import type { Note } from './api'
+import type { Note, Category } from './api'
 
 function App() {
   const [notes, setNotes] = useState<Note[]>([])
   const [selectedNote, setSelectedNote] = useState<Note | null>(null)
   const [title, setTitle] = useState('')
-  const [content, setContent] = useState('')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [isNewNote, setIsNewNote] = useState(false)
@@ -18,18 +17,24 @@ function App() {
   const [showTrash, setShowTrash] = useState(false)
   const [trashNotes, setTrashNotes] = useState<Note[]>([])
   const [draggedNote, setDraggedNote] = useState<Note | null>(null)
+  const [categories, setCategories] = useState<Category[]>([])
+  const [selectedCategoryId, setSelectedCategoryId] = useState<number | null>(null)
+  const [newCategoryName, setNewCategoryName] = useState('')
+  const [showCategoryInput, setShowCategoryInput] = useState(false)
+  const [dragOverCategoryId, setDragOverCategoryId] = useState<number | null | 'all'>(null)
   const contentEditableRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     loadNotes()
+    loadCategories()
   }, [])
 
-  const loadNotes = async (search?: string) => {
+  const loadNotes = async (search?: string, categoryId?: number | null) => {
     try {
       if (loading && notes.length > 0) return
       setLoading(notes.length === 0)
       setError(null)
-      const data = await api.getNotes(search)
+      const data = await api.getNotes(search, categoryId)
       setNotes(data)
     } catch (err) {
       setError('Ошибка загрузки заметок. Проверьте подключение к backend.')
@@ -37,6 +42,15 @@ function App() {
       setTimeout(() => setError(null), 3000)
     } finally {
       setLoading(false)
+    }
+  }
+
+  const loadCategories = async () => {
+    try {
+      const data = await api.getCategories()
+      setCategories(data)
+    } catch (err) {
+      console.error(err)
     }
   }
 
@@ -52,7 +66,6 @@ function App() {
   const selectNote = (note: Note) => {
     setSelectedNote(note)
     setTitle(note.title)
-    setContent(note.content)
     setIsNewNote(false)
     if (contentEditableRef.current) {
       contentEditableRef.current.innerHTML = note.content || ''
@@ -62,7 +75,6 @@ function App() {
   const handleNewNote = () => {
     setSelectedNote(null)
     setTitle('')
-    setContent('')
     setIsNewNote(true)
     setWordCount(0)
     setCharCount(0)
@@ -86,20 +98,29 @@ function App() {
   const handleSave = async () => {
     try {
       setError(null)
-      const htmlContent = contentEditableRef.current?.innerHTML || ''
+      let htmlContent = contentEditableRef.current?.innerHTML || ''
+      // Удаляем &nbsp; при сохранении
+      htmlContent = htmlContent.replace(/&nbsp;/g, ' ')
       if (isNewNote) {
-        const newNote = await api.createNote({ title, content: htmlContent })
-        const updatedNotes = await api.getNotes(searchQuery || undefined)
+        await api.createNote({ 
+          title, 
+          content: htmlContent,
+          category_id: selectedCategoryId 
+        })
+        const updatedNotes = await api.getNotes(searchQuery || undefined, selectedCategoryId)
         setNotes(updatedNotes)
         setSelectedNote(null)
         setTitle('')
-        setContent('')
         setIsNewNote(false)
         if (contentEditableRef.current) {
           contentEditableRef.current.innerHTML = ''
         }
       } else if (selectedNote) {
-        const updated = await api.updateNote(selectedNote.id, { title, content: htmlContent })
+        const updated = await api.updateNote(selectedNote.id, { 
+          title, 
+          content: htmlContent,
+          category_id: selectedCategoryId 
+        })
         setNotes(prevNotes => 
           prevNotes.map(n => n.id === updated.id ? updated : n)
         )
@@ -122,7 +143,6 @@ function App() {
       setTrashNotes(trashData)
       setSelectedNote(null)
       setTitle('')
-      setContent('')
       setIsNewNote(false)
       if (contentEditableRef.current) {
         contentEditableRef.current.innerHTML = ''
@@ -161,12 +181,16 @@ function App() {
   useEffect(() => {
     const timeoutId = setTimeout(() => {
       if (searchQuery !== undefined) {
-        loadNotes(searchQuery || undefined)
+        loadNotes(searchQuery || undefined, selectedCategoryId)
       }
     }, 300)
 
     return () => clearTimeout(timeoutId)
   }, [searchQuery])
+
+  useEffect(() => {
+    loadNotes(searchQuery || undefined, selectedCategoryId)
+  }, [selectedCategoryId])
 
   const handleDragStart = (note: Note) => {
     setDraggedNote(note)
@@ -198,8 +222,79 @@ function App() {
       await api.reorderNotes(reordered)
     } catch (err) {
       console.error(err)
-      const freshNotes = await api.getNotes(searchQuery || undefined)
+      const freshNotes = await api.getNotes(searchQuery || undefined, selectedCategoryId)
       setNotes(freshNotes)
+    }
+  }
+
+  const handleCreateCategory = async () => {
+    if (!newCategoryName.trim()) return
+    try {
+      const newCategory = await api.createCategory({ name: newCategoryName })
+      setCategories(prev => [...prev, newCategory])
+      setNewCategoryName('')
+      setShowCategoryInput(false)
+    } catch (err) {
+      console.error(err)
+    }
+  }
+
+  const handleDeleteCategory = async (categoryId: number) => {
+    if (!window.confirm('Удалить раздел? Заметки останутся без раздела.')) return
+    try {
+      await api.deleteCategory(categoryId)
+      setCategories(prev => prev.filter(c => c.id !== categoryId))
+      if (selectedCategoryId === categoryId) {
+        setSelectedCategoryId(null)
+      }
+    } catch (err) {
+      console.error(err)
+    }
+  }
+
+  const handleToggleFavorite = async (category: Category) => {
+    try {
+      const updated = await api.updateCategory(category.id, { is_favorite: !category.is_favorite })
+      setCategories(prev => prev.map(c => c.id === category.id ? updated : c))
+    } catch (err) {
+      console.error(err)
+    }
+  }
+
+  const handleSelectCategory = (categoryId: number | null) => {
+    setSelectedCategoryId(categoryId)
+    setShowTrash(false)
+  }
+
+  const handleCategoryDragOver = (e: React.DragEvent, categoryId: number | null | 'all') => {
+    e.preventDefault()
+    setDragOverCategoryId(categoryId)
+  }
+
+  const handleCategoryDragLeave = () => {
+    setDragOverCategoryId(null)
+  }
+
+  const handleDropNoteOnCategory = async (categoryId: number | null) => {
+    if (!draggedNote) return
+    
+    setDragOverCategoryId(null)
+    
+    try {
+      const updated = await api.updateNote(draggedNote.id, { category_id: categoryId })
+      setNotes(prevNotes => 
+        prevNotes.map(n => n.id === updated.id ? updated : n)
+      )
+      setDraggedNote(null)
+      
+      // Обновляем список заметок если мы в режиме фильтра по категории
+      if (selectedCategoryId !== null) {
+        const updatedNotes = await api.getNotes(searchQuery || undefined, selectedCategoryId)
+        setNotes(updatedNotes)
+      }
+    } catch (err) {
+      console.error(err)
+      setDraggedNote(null)
     }
   }
 
@@ -220,6 +315,125 @@ function App() {
             +
           </button>
         </div>
+        
+        <div className="categories-section">
+          <div className="categories-header">
+            <h3>Разделы</h3>
+            <button 
+              className="add-category-btn"
+              onClick={() => setShowCategoryInput(!showCategoryInput)}
+              title="Добавить раздел"
+            >
+              +
+            </button>
+          </div>
+          
+          {showCategoryInput && (
+            <div className="category-input-container">
+              <input
+                type="text"
+                className="category-input"
+                placeholder="Название раздела..."
+                value={newCategoryName}
+                onChange={(e) => setNewCategoryName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') handleCreateCategory()
+                  if (e.key === 'Escape') {
+                    setShowCategoryInput(false)
+                    setNewCategoryName('')
+                  }
+                }}
+                autoFocus
+              />
+              <button className="create-category-btn" onClick={handleCreateCategory}>
+                ✓
+              </button>
+            </div>
+          )}
+          
+          <div className="categories-list">
+            <div 
+              className={`category-item ${selectedCategoryId === null && !showTrash ? 'active' : ''} ${dragOverCategoryId === 'all' ? 'drag-over' : ''}`}
+              onClick={() => handleSelectCategory(null)}
+              onDragOver={(e) => handleCategoryDragOver(e, 'all')}
+              onDragLeave={handleCategoryDragLeave}
+              onDrop={() => handleDropNoteOnCategory(null)}
+            >
+              <span className="category-name">📝 Все заметки</span>
+            </div>
+            
+            {categories.filter(c => c.is_favorite).map(category => (
+              <div
+                key={category.id}
+                className={`category-item ${selectedCategoryId === category.id ? 'active' : ''} ${dragOverCategoryId === category.id ? 'drag-over' : ''}`}
+                onClick={() => handleSelectCategory(category.id)}
+                onDragOver={(e) => handleCategoryDragOver(e, category.id)}
+                onDragLeave={handleCategoryDragLeave}
+                onDrop={() => handleDropNoteOnCategory(category.id)}
+              >
+                <span className="category-name">⭐ {category.name}</span>
+                <div className="category-actions">
+                  <button
+                    className="favorite-btn active"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      handleToggleFavorite(category)
+                    }}
+                    title="Убрать из избранного"
+                  >
+                    ★
+                  </button>
+                  <button
+                    className="delete-category-btn"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      handleDeleteCategory(category.id)
+                    }}
+                    title="Удалить раздел"
+                  >
+                    ×
+                  </button>
+                </div>
+              </div>
+            ))}
+            
+            {categories.filter(c => !c.is_favorite).map(category => (
+              <div
+                key={category.id}
+                className={`category-item ${selectedCategoryId === category.id ? 'active' : ''} ${dragOverCategoryId === category.id ? 'drag-over' : ''}`}
+                onClick={() => handleSelectCategory(category.id)}
+                onDragOver={(e) => handleCategoryDragOver(e, category.id)}
+                onDragLeave={handleCategoryDragLeave}
+                onDrop={() => handleDropNoteOnCategory(category.id)}
+              >
+                <span className="category-name">📁 {category.name}</span>
+                <div className="category-actions">
+                  <button
+                    className="favorite-btn"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      handleToggleFavorite(category)
+                    }}
+                    title="Добавить в избранное"
+                  >
+                    ☆
+                  </button>
+                  <button
+                    className="delete-category-btn"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      handleDeleteCategory(category.id)
+                    }}
+                    title="Удалить раздел"
+                  >
+                    ×
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+        
         <div className="sidebar-controls">
           <input
             type="text"
@@ -670,7 +884,6 @@ function App() {
                 className="content-editor"
                 onInput={(e) => {
                   const html = e.currentTarget.innerHTML
-                  setContent(html)
                   updateWordCount(html)
                 }}
                 onKeyDown={(e) => {
