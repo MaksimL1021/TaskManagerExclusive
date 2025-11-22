@@ -6,7 +6,6 @@ Desktop приложение для заметок.
 
 ```bash
 git clone https://github.com/MaksimL1021/TaskManagerExclusive.git
-cd TaskManager
 npm run setup
 ```
 
